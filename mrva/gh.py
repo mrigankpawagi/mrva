@@ -160,3 +160,48 @@ class Client:
         )
 
         yield [resp.json() for resp in responses]
+
+    async def get_repo_id(self, owner_repo):
+        # Delegates to get_repo by splitting the "owner/repo" string
+        owner, repo = owner_repo.split("/", 1)
+        return await self.get_repo(owner, repo)
+
+    async def submit_variant_analysis(
+        self,
+        controller_repo_id,
+        language,
+        query_pack_base64,
+        action_repo_ref="main",
+        repositories=None,
+        repository_lists=None,
+        repository_owners=None,
+    ):
+        # https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28#create-a-variant-analysis
+        return await retry(
+            self.client.post,
+            f"/repositories/{controller_repo_id}/code-scanning/codeql/variant-analyses",
+            json={
+                "action_repo_ref": action_repo_ref,
+                "language": language,
+                "query_pack": query_pack_base64,
+                "repositories": repositories or [],
+                "repository_lists": repository_lists or [],
+                "repository_owners": repository_owners or [],
+            },
+        )
+
+    async def get_variant_analysis(self, controller_repo_id, variant_analysis_id):
+        # https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28#get-a-variant-analysis
+        return await retry(
+            self.client.get,
+            f"/repositories/{controller_repo_id}/code-scanning/codeql/variant-analyses/{variant_analysis_id}",
+        )
+
+    async def get_variant_analysis_repo_result(
+        self, controller_repo_id, variant_analysis_id, repo_id
+    ):
+        # https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28#get-variant-analysis-repo-result
+        return await retry(
+            self.client.get,
+            f"/repositories/{controller_repo_id}/code-scanning/codeql/variant-analyses/{variant_analysis_id}/repositories/{repo_id}",
+        )

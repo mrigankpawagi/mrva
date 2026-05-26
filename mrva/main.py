@@ -314,6 +314,81 @@ def parse_args(args):
         action="append",
         help="Ignore CodeQL SARIF results that contain these mrva names"
     )
+
+    submit_parser = subparsers.add_parser(
+        "submit",
+        help="Submit a CodeQL query pack for cloud variant analysis"
+    )
+    submit_parser.add_argument(
+        "-t",
+        "--token",
+        action=EnvDefault,
+        envvar="GITHUB_TOKEN",
+        help="GitHub API token, or specify $GITHUB_TOKEN"
+    )
+    submit_parser.add_argument(
+        "-b",
+        "--base-url",
+        action=EnvDefault,
+        default="https://api.github.com",
+        envvar="GITHUB_BASE_URL",
+        help="GitHub base URL, or specify $GITHUB_BASE_URL"
+    )
+    submit_parser.add_argument(
+        "--timeout",
+        default=30,
+        type=int,
+        help="HTTP request timeout"
+    )
+    submit_parser.add_argument(
+        "--controller-repo",
+        required=True,
+        help="Controller repository (owner/repo) where Actions will run"
+    )
+    submit_parser.add_argument(
+        "-l",
+        "--language",
+        required=True,
+        choices=CODEQL_LANGUAGES,
+        help="CodeQL database language"
+    )
+    submit_parser.add_argument(
+        "--repo",
+        action="append",
+        help="Target repository (owner/repo), can be specified multiple times"
+    )
+    submit_parser.add_argument(
+        "--owner",
+        action="append",
+        help="Target organization owner, can be specified multiple times"
+    )
+    submit_parser.add_argument(
+        "--list",
+        action="append",
+        help="Target repository list name, can be specified multiple times"
+    )
+    submit_parser.add_argument(
+        "--poll-interval",
+        default=10,
+        type=int,
+        help="Seconds between status polls"
+    )
+    submit_parser.add_argument(
+        "--max-wait",
+        default=3600,
+        type=int,
+        help="Maximum seconds to wait for analysis completion (default: 3600)"
+    )
+    submit_parser.add_argument(
+        "--output-dir",
+        required=True,
+        type=pathlib.Path,
+        help="Directory to save SARIF results"
+    )
+    submit_parser.add_argument(
+        "query",
+        help="Path to CodeQL query pack, directory, or file"
+    )
     # fmt: on
 
     known, unknown = p.parse_known_args(args=args)
@@ -334,6 +409,11 @@ def parse_args(args):
             raise argparse.ArgumentTypeError(
                 f"{known.target} is not an existing mrva directory or SARIF file"
             )
+    elif known.command == "submit":
+        if not known.repo and not known.owner and not getattr(known, "list", None):
+            p.error(
+                "submit requires at least one of --repo, --owner, or --list"
+            )
 
     return known, unknown
 
@@ -352,6 +432,7 @@ async def amain():
         "analyze": commands.analyze.main,
         "pprint": commands.pprint.main,
         "print-ast": commands.print_ast.main,
+        "submit": commands.submit.main,
     }
     command = command_dispatch.get(args.command)
     if command is None:
