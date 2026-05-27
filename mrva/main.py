@@ -389,6 +389,78 @@ def parse_args(args):
         "query",
         help="Path to CodeQL query pack, directory, or file"
     )
+
+    submit_subparsers = submit_parser.add_subparsers(
+        dest="submit_command",
+        help="Submit target command help",
+    )
+
+    submit_top_parser = submit_subparsers.add_parser(
+        "top",
+        help="Target top repositories by star count",
+    )
+    submit_top_parser.add_argument(
+        "-i",
+        "--limit",
+        action="store",
+        choices=[10, 100, 1000],
+        default=100,
+        type=int,
+        help="Maximum number of repositories"
+    )
+
+    submit_org_parser = submit_subparsers.add_parser(
+        "org",
+        help="Target repositories for a specific organization",
+    )
+    submit_org_parser.add_argument(
+        "-o",
+        "--owner",
+        action="store",
+        dest="target_owner",
+        help="GitHub organization owner"
+    )
+    submit_org_parser.add_argument(
+        "-i",
+        "--limit",
+        action="store",
+        choices=[10, 100, 1000],
+        default=100,
+        type=int,
+        help="Maximum number of repositories"
+    )
+
+    submit_query_parser = submit_subparsers.add_parser(
+        "query",
+        help="Target repositories based on an arbitrary search query",
+    )
+    submit_query_parser.add_argument(
+        "-i",
+        "--limit",
+        action="store",
+        choices=[10, 100, 1000],
+        default=100,
+        type=int,
+        help="Maximum number of repositories"
+    )
+    submit_query_parser.add_argument(
+        "-q",
+        "--query",
+        action="store",
+        dest="search_query",
+        help="GitHub repository search query"
+    )
+
+    submit_from_file_parser = submit_subparsers.add_parser(
+        "from-file",
+        help="Target repositories from a custom JSON file",
+    )
+    submit_from_file_parser.add_argument(
+        "json_file",
+        action="store",
+        type=argparse.FileType("r"),
+        help="File containing repository information"
+    )
     # fmt: on
 
     known, unknown = p.parse_known_args(args=args)
@@ -410,9 +482,14 @@ def parse_args(args):
                 f"{known.target} is not an existing mrva directory or SARIF file"
             )
     elif known.command == "submit":
-        if not known.repo and not known.owner and not getattr(known, "list", None):
+        has_subcommand = getattr(known, "submit_command", None)
+        has_direct_target = (
+            known.repo or known.owner or getattr(known, "list", None)
+        )
+        if not has_subcommand and not has_direct_target:
             p.error(
-                "submit requires at least one of --repo, --owner, or --list"
+                "submit requires at least one of --repo, --owner, --list,"
+                " or a target subcommand (top, org, query, from-file)"
             )
 
     return known, unknown

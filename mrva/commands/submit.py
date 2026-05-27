@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import logging
 import pathlib
 import subprocess
@@ -17,6 +18,54 @@ logger = logging.getLogger(__name__)
 def _monotonic():
     """Wrapper around time.monotonic for testability."""
     return time.monotonic()
+
+
+async def _resolve_repos_from_strategy(client, args):
+    """Resolve repositories from a submit subcommand strategy.
+
+    Returns a list of {"id": N, "nwo": "owner/repo"} objects suitable
+    for the variant analysis API's repositories field.
+    """
+    submit_command = getattr(args, "submit_command", None)
+    if not submit_command:
+        return None
+
+    if submit_command == "top":
+        query = f"language:{args.language}"
+        repo_pages = client.search_repos(query, limit=args.limit)
+    elif submit_command == "org":
+        query = f"org:{args.target_owner} language:{args.language}"
+        repo_pages = client.search_repos(query, limit=args.limit)
+    elif submit_command == "query":
+        repo_pages = client.search_repos(args.search_query, limit=args.limit)
+    elif submit_command == "from-file":
+        data = json.load(args.json_file)
+        repo_nwos = data["repositories"]
+        # Resolve all repos concurrently to get their IDs
+        responses = await asyncio.gather(
+            *(client.get_repo_id(nwo) for nwo in repo_nwos)
+        )
+        repositories = []
+        for nwo, resp in zip(repo_nwos, responses):
+            if resp.status_code != httpx.codes.OK:
+                logger.error("Could not resolve repo %s", nwo)
+                return None
+            repo_data = resp.json()
+            repositories.append({"id": repo_data["id"], "nwo": nwo})
+        return repositories
+    else:
+        raise Exception(f"Unknown submit command {submit_command}")
+
+    # For search-based strategies (top, org, query), collect all pages
+    repositories = []
+    async for repo_page in repo_pages:
+        for repo in repo_page:
+            repositories.append({
+                "id": repo["id"],
+                "nwo": repo["full_name"],
+            })
+
+    return repositories
 
 
 async def main(args, argv):
@@ -55,9 +104,17 @@ async def main(args, argv):
         controller_default_branch = controller_data.get("default_branch", "main")
         logger.info("Controller repo %s has ID %d", owner_repo, controller_repo_id)
 
+        # Resolve repos from subcommand strategy if provided
+        strategy_repos = await _resolve_repos_from_strategy(client, args)
+        if strategy_repos is None and getattr(args, "submit_command", None):
+            # Strategy resolution failed (error already logged)
+            return 1
+
         # Resolve --repo values to objects with id and nwo concurrently
         repositories = None
-        if args.repo:
+        if strategy_repos is not None:
+            repositories = strategy_repos
+        elif args.repo:
             repo_responses = await asyncio.gather(
                 *(client.get_repo_id(repo_nwo) for repo_nwo in args.repo)
             )
@@ -70,14 +127,23 @@ async def main(args, argv):
                 repositories.append({"id": repo_data["id"], "nwo": repo_nwo})
 
         # Submit variant analysis
+        # When a subcommand strategy is used, repos are fully resolved
+        # and we don't pass repository_lists or repository_owners.
+        if strategy_repos is not None:
+            submit_lists = None
+            submit_owners = None
+        else:
+            submit_lists = getattr(args, "list", None)
+            submit_owners = args.owner
+
         resp = await client.submit_variant_analysis(
             controller_repo_id=controller_repo_id,
             language=args.language,
             query_pack_base64=pack_base64,
             action_repo_ref=controller_default_branch,
             repositories=repositories,
-            repository_lists=args.list,
-            repository_owners=args.owner,
+            repository_lists=submit_lists,
+            repository_owners=submit_owners,
         )
         if resp.status_code not in (httpx.codes.OK, httpx.codes.CREATED):
             logger.error(

@@ -1,3 +1,4 @@
+import json
 import pathlib
 import types
 import unittest.mock
@@ -871,3 +872,614 @@ async def test_submit_resolves_repos_concurrently(tmp_path):
         {"id": 102, "nwo": "owner/target2"},
         {"id": 103, "nwo": "owner/target3"},
     ]
+
+
+# --- Tests for submit subcommand targeting strategies ---
+
+
+async def test_resolve_repos_from_strategy_top(tmp_path):
+    """Test that 'top' subcommand resolves repos from search_repos."""
+    output_dir = tmp_path / "results"
+    pack_content = b"fake-pack-content"
+
+    args = types.SimpleNamespace(
+        token="fake_token",
+        base_url="https://api.github.com",
+        timeout=30,
+        controller_repo="owner/controller",
+        language="python",
+        query="/path/to/query",
+        repo=None,
+        list=None,
+        owner=None,
+        poll_interval=0,
+        max_wait=3600,
+        output_dir=output_dir,
+        submit_command="top",
+        limit=10,
+    )
+
+    with unittest.mock.patch("subprocess.run") as mock_run, \
+         unittest.mock.patch("tempfile.TemporaryDirectory") as mock_tmpdir, \
+         unittest.mock.patch("asyncio.sleep", new_callable=unittest.mock.AsyncMock), \
+         unittest.mock.patch.object(gh.Client, "__aenter__", return_value=unittest.mock.AsyncMock(spec=gh.Client)), \
+         unittest.mock.patch.object(gh.Client, "__aexit__", return_value=False), \
+         unittest.mock.patch("mrva.commands.submit._monotonic", side_effect=[0, 1]):
+
+        mock_tmpdir_path = tmp_path / "tmpdir"
+        mock_tmpdir_path.mkdir()
+        pack_path = mock_tmpdir_path / "pack.tgz"
+
+        mock_tmpdir.return_value.__enter__ = unittest.mock.Mock(
+            return_value=str(mock_tmpdir_path)
+        )
+        mock_tmpdir.return_value.__exit__ = unittest.mock.Mock(return_value=False)
+
+        def create_pack(*a, **kw):
+            pack_path.write_bytes(pack_content)
+            return unittest.mock.Mock(returncode=0)
+
+        mock_run.side_effect = create_pack
+
+        mock_client = gh.Client.__aenter__.return_value
+        mock_client.client = unittest.mock.AsyncMock()
+
+        mock_client.get_repo_id = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200, json={"id": 12345, "full_name": "owner/controller", "default_branch": "main"}
+            )
+        )
+
+        # Mock search_repos as an async generator
+        async def mock_search_repos(query, limit=0):
+            yield [
+                {"id": 201, "full_name": "popular/repo1"},
+                {"id": 202, "full_name": "popular/repo2"},
+            ]
+
+        mock_client.search_repos = mock_search_repos
+
+        mock_client.submit_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                201, json={"id": 42, "status": "in_progress"}
+            )
+        )
+
+        mock_client.get_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "status": "succeeded",
+                    "scanned_repositories": [],
+                },
+            )
+        )
+
+        result = await submit.main(args, [])
+
+    assert result == 0
+    call_kwargs = mock_client.submit_variant_analysis.call_args[1]
+    assert call_kwargs["repositories"] == [
+        {"id": 201, "nwo": "popular/repo1"},
+        {"id": 202, "nwo": "popular/repo2"},
+    ]
+    # Strategy repos should not pass lists/owners
+    assert call_kwargs["repository_lists"] is None
+    assert call_kwargs["repository_owners"] is None
+
+
+async def test_resolve_repos_from_strategy_org(tmp_path):
+    """Test that 'org' subcommand resolves repos from search_repos with org filter."""
+    output_dir = tmp_path / "results"
+    pack_content = b"fake-pack-content"
+
+    args = types.SimpleNamespace(
+        token="fake_token",
+        base_url="https://api.github.com",
+        timeout=30,
+        controller_repo="owner/controller",
+        language="python",
+        query="/path/to/query",
+        repo=None,
+        list=None,
+        owner=None,
+        poll_interval=0,
+        max_wait=3600,
+        output_dir=output_dir,
+        submit_command="org",
+        target_owner="django",
+        limit=100,
+    )
+
+    with unittest.mock.patch("subprocess.run") as mock_run, \
+         unittest.mock.patch("tempfile.TemporaryDirectory") as mock_tmpdir, \
+         unittest.mock.patch("asyncio.sleep", new_callable=unittest.mock.AsyncMock), \
+         unittest.mock.patch.object(gh.Client, "__aenter__", return_value=unittest.mock.AsyncMock(spec=gh.Client)), \
+         unittest.mock.patch.object(gh.Client, "__aexit__", return_value=False), \
+         unittest.mock.patch("mrva.commands.submit._monotonic", side_effect=[0, 1]):
+
+        mock_tmpdir_path = tmp_path / "tmpdir"
+        mock_tmpdir_path.mkdir()
+        pack_path = mock_tmpdir_path / "pack.tgz"
+
+        mock_tmpdir.return_value.__enter__ = unittest.mock.Mock(
+            return_value=str(mock_tmpdir_path)
+        )
+        mock_tmpdir.return_value.__exit__ = unittest.mock.Mock(return_value=False)
+
+        def create_pack(*a, **kw):
+            pack_path.write_bytes(pack_content)
+            return unittest.mock.Mock(returncode=0)
+
+        mock_run.side_effect = create_pack
+
+        mock_client = gh.Client.__aenter__.return_value
+        mock_client.client = unittest.mock.AsyncMock()
+
+        mock_client.get_repo_id = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200, json={"id": 12345, "full_name": "owner/controller", "default_branch": "main"}
+            )
+        )
+
+        async def mock_search_repos(query, limit=0):
+            # Verify the query includes the org filter
+            assert "org:django" in query
+            assert "language:python" in query
+            yield [
+                {"id": 301, "full_name": "django/django"},
+                {"id": 302, "full_name": "django/channels"},
+            ]
+
+        mock_client.search_repos = mock_search_repos
+
+        mock_client.submit_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                201, json={"id": 42, "status": "in_progress"}
+            )
+        )
+
+        mock_client.get_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "status": "succeeded",
+                    "scanned_repositories": [],
+                },
+            )
+        )
+
+        result = await submit.main(args, [])
+
+    assert result == 0
+    call_kwargs = mock_client.submit_variant_analysis.call_args[1]
+    assert call_kwargs["repositories"] == [
+        {"id": 301, "nwo": "django/django"},
+        {"id": 302, "nwo": "django/channels"},
+    ]
+
+
+async def test_resolve_repos_from_strategy_query(tmp_path):
+    """Test that 'query' subcommand resolves repos from search_repos with custom query."""
+    output_dir = tmp_path / "results"
+    pack_content = b"fake-pack-content"
+
+    args = types.SimpleNamespace(
+        token="fake_token",
+        base_url="https://api.github.com",
+        timeout=30,
+        controller_repo="owner/controller",
+        language="python",
+        query="/path/to/query",
+        repo=None,
+        list=None,
+        owner=None,
+        poll_interval=0,
+        max_wait=3600,
+        output_dir=output_dir,
+        submit_command="query",
+        search_query="language:python stars:>500",
+        limit=100,
+    )
+
+    with unittest.mock.patch("subprocess.run") as mock_run, \
+         unittest.mock.patch("tempfile.TemporaryDirectory") as mock_tmpdir, \
+         unittest.mock.patch("asyncio.sleep", new_callable=unittest.mock.AsyncMock), \
+         unittest.mock.patch.object(gh.Client, "__aenter__", return_value=unittest.mock.AsyncMock(spec=gh.Client)), \
+         unittest.mock.patch.object(gh.Client, "__aexit__", return_value=False), \
+         unittest.mock.patch("mrva.commands.submit._monotonic", side_effect=[0, 1]):
+
+        mock_tmpdir_path = tmp_path / "tmpdir"
+        mock_tmpdir_path.mkdir()
+        pack_path = mock_tmpdir_path / "pack.tgz"
+
+        mock_tmpdir.return_value.__enter__ = unittest.mock.Mock(
+            return_value=str(mock_tmpdir_path)
+        )
+        mock_tmpdir.return_value.__exit__ = unittest.mock.Mock(return_value=False)
+
+        def create_pack(*a, **kw):
+            pack_path.write_bytes(pack_content)
+            return unittest.mock.Mock(returncode=0)
+
+        mock_run.side_effect = create_pack
+
+        mock_client = gh.Client.__aenter__.return_value
+        mock_client.client = unittest.mock.AsyncMock()
+
+        mock_client.get_repo_id = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200, json={"id": 12345, "full_name": "owner/controller", "default_branch": "main"}
+            )
+        )
+
+        async def mock_search_repos(query, limit=0):
+            assert query == "language:python stars:>500"
+            yield [
+                {"id": 401, "full_name": "org1/pyrepo"},
+            ]
+
+        mock_client.search_repos = mock_search_repos
+
+        mock_client.submit_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                201, json={"id": 42, "status": "in_progress"}
+            )
+        )
+
+        mock_client.get_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "status": "succeeded",
+                    "scanned_repositories": [],
+                },
+            )
+        )
+
+        result = await submit.main(args, [])
+
+    assert result == 0
+    call_kwargs = mock_client.submit_variant_analysis.call_args[1]
+    assert call_kwargs["repositories"] == [
+        {"id": 401, "nwo": "org1/pyrepo"},
+    ]
+
+
+async def test_resolve_repos_from_strategy_from_file(tmp_path):
+    """Test that 'from-file' subcommand resolves repos from a JSON file."""
+    output_dir = tmp_path / "results"
+    pack_content = b"fake-pack-content"
+
+    # Create a JSON file with repos
+    repos_file = tmp_path / "repos.json"
+    repos_file.write_text(json.dumps({
+        "repositories": ["owner/repo1", "owner/repo2"]
+    }))
+
+    import io
+    json_file = io.StringIO(repos_file.read_text())
+
+    args = types.SimpleNamespace(
+        token="fake_token",
+        base_url="https://api.github.com",
+        timeout=30,
+        controller_repo="owner/controller",
+        language="python",
+        query="/path/to/query",
+        repo=None,
+        list=None,
+        owner=None,
+        poll_interval=0,
+        max_wait=3600,
+        output_dir=output_dir,
+        submit_command="from-file",
+        json_file=json_file,
+    )
+
+    with unittest.mock.patch("subprocess.run") as mock_run, \
+         unittest.mock.patch("tempfile.TemporaryDirectory") as mock_tmpdir, \
+         unittest.mock.patch("asyncio.sleep", new_callable=unittest.mock.AsyncMock), \
+         unittest.mock.patch.object(gh.Client, "__aenter__", return_value=unittest.mock.AsyncMock(spec=gh.Client)), \
+         unittest.mock.patch.object(gh.Client, "__aexit__", return_value=False), \
+         unittest.mock.patch("mrva.commands.submit._monotonic", side_effect=[0, 1]):
+
+        mock_tmpdir_path = tmp_path / "tmpdir"
+        mock_tmpdir_path.mkdir()
+        pack_path = mock_tmpdir_path / "pack.tgz"
+
+        mock_tmpdir.return_value.__enter__ = unittest.mock.Mock(
+            return_value=str(mock_tmpdir_path)
+        )
+        mock_tmpdir.return_value.__exit__ = unittest.mock.Mock(return_value=False)
+
+        def create_pack(*a, **kw):
+            pack_path.write_bytes(pack_content)
+            return unittest.mock.Mock(returncode=0)
+
+        mock_run.side_effect = create_pack
+
+        mock_client = gh.Client.__aenter__.return_value
+        mock_client.client = unittest.mock.AsyncMock()
+
+        # First call for controller, then for from-file repos
+        mock_client.get_repo_id = unittest.mock.AsyncMock(
+            side_effect=[
+                httpx.Response(200, json={"id": 12345, "full_name": "owner/controller", "default_branch": "main"}),
+                httpx.Response(200, json={"id": 501, "full_name": "owner/repo1"}),
+                httpx.Response(200, json={"id": 502, "full_name": "owner/repo2"}),
+            ]
+        )
+
+        mock_client.submit_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                201, json={"id": 42, "status": "in_progress"}
+            )
+        )
+
+        mock_client.get_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "status": "succeeded",
+                    "scanned_repositories": [],
+                },
+            )
+        )
+
+        result = await submit.main(args, [])
+
+    assert result == 0
+    call_kwargs = mock_client.submit_variant_analysis.call_args[1]
+    assert call_kwargs["repositories"] == [
+        {"id": 501, "nwo": "owner/repo1"},
+        {"id": 502, "nwo": "owner/repo2"},
+    ]
+
+
+async def test_resolve_repos_from_strategy_from_file_resolution_failure(tmp_path):
+    """Test that from-file strategy returns 1 when a repo cannot be resolved."""
+    output_dir = tmp_path / "results"
+    pack_content = b"fake-pack-content"
+
+    import io
+    json_file = io.StringIO(json.dumps({
+        "repositories": ["owner/repo1", "owner/missing"]
+    }))
+
+    args = types.SimpleNamespace(
+        token="fake_token",
+        base_url="https://api.github.com",
+        timeout=30,
+        controller_repo="owner/controller",
+        language="python",
+        query="/path/to/query",
+        repo=None,
+        list=None,
+        owner=None,
+        poll_interval=0,
+        max_wait=3600,
+        output_dir=output_dir,
+        submit_command="from-file",
+        json_file=json_file,
+    )
+
+    with unittest.mock.patch("subprocess.run") as mock_run, \
+         unittest.mock.patch("tempfile.TemporaryDirectory") as mock_tmpdir, \
+         unittest.mock.patch("asyncio.sleep", new_callable=unittest.mock.AsyncMock), \
+         unittest.mock.patch.object(gh.Client, "__aenter__", return_value=unittest.mock.AsyncMock(spec=gh.Client)), \
+         unittest.mock.patch.object(gh.Client, "__aexit__", return_value=False):
+
+        mock_tmpdir_path = tmp_path / "tmpdir"
+        mock_tmpdir_path.mkdir()
+        pack_path = mock_tmpdir_path / "pack.tgz"
+
+        mock_tmpdir.return_value.__enter__ = unittest.mock.Mock(
+            return_value=str(mock_tmpdir_path)
+        )
+        mock_tmpdir.return_value.__exit__ = unittest.mock.Mock(return_value=False)
+
+        def create_pack(*a, **kw):
+            pack_path.write_bytes(pack_content)
+            return unittest.mock.Mock(returncode=0)
+
+        mock_run.side_effect = create_pack
+
+        mock_client = gh.Client.__aenter__.return_value
+        mock_client.client = unittest.mock.AsyncMock()
+
+        mock_client.get_repo_id = unittest.mock.AsyncMock(
+            side_effect=[
+                httpx.Response(200, json={"id": 12345, "full_name": "owner/controller", "default_branch": "main"}),
+                httpx.Response(200, json={"id": 501, "full_name": "owner/repo1"}),
+                httpx.Response(404, json={"message": "Not Found"}),
+            ]
+        )
+
+        result = await submit.main(args, [])
+
+    assert result == 1
+
+
+async def test_resolve_repos_no_subcommand_uses_direct_flags(tmp_path):
+    """Test that without a subcommand, --repo/--owner/--list are used directly."""
+    output_dir = tmp_path / "results"
+    pack_content = b"fake-pack-content"
+
+    args = types.SimpleNamespace(
+        token="fake_token",
+        base_url="https://api.github.com",
+        timeout=30,
+        controller_repo="owner/controller",
+        language="python",
+        query="/path/to/query",
+        repo=None,
+        list=["my-list"],
+        owner=["my-org"],
+        poll_interval=0,
+        max_wait=3600,
+        output_dir=output_dir,
+        submit_command=None,
+    )
+
+    with unittest.mock.patch("subprocess.run") as mock_run, \
+         unittest.mock.patch("tempfile.TemporaryDirectory") as mock_tmpdir, \
+         unittest.mock.patch("asyncio.sleep", new_callable=unittest.mock.AsyncMock), \
+         unittest.mock.patch.object(gh.Client, "__aenter__", return_value=unittest.mock.AsyncMock(spec=gh.Client)), \
+         unittest.mock.patch.object(gh.Client, "__aexit__", return_value=False), \
+         unittest.mock.patch("mrva.commands.submit._monotonic", side_effect=[0, 1]):
+
+        mock_tmpdir_path = tmp_path / "tmpdir"
+        mock_tmpdir_path.mkdir()
+        pack_path = mock_tmpdir_path / "pack.tgz"
+
+        mock_tmpdir.return_value.__enter__ = unittest.mock.Mock(
+            return_value=str(mock_tmpdir_path)
+        )
+        mock_tmpdir.return_value.__exit__ = unittest.mock.Mock(return_value=False)
+
+        def create_pack(*a, **kw):
+            pack_path.write_bytes(pack_content)
+            return unittest.mock.Mock(returncode=0)
+
+        mock_run.side_effect = create_pack
+
+        mock_client = gh.Client.__aenter__.return_value
+        mock_client.client = unittest.mock.AsyncMock()
+
+        mock_client.get_repo_id = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200, json={"id": 12345, "full_name": "owner/controller", "default_branch": "main"}
+            )
+        )
+
+        mock_client.submit_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                201, json={"id": 42, "status": "in_progress"}
+            )
+        )
+
+        mock_client.get_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "status": "succeeded",
+                    "scanned_repositories": [],
+                },
+            )
+        )
+
+        result = await submit.main(args, [])
+
+    assert result == 0
+    call_kwargs = mock_client.submit_variant_analysis.call_args[1]
+    # Direct flags are passed through when no subcommand is used
+    assert call_kwargs["repository_lists"] == ["my-list"]
+    assert call_kwargs["repository_owners"] == ["my-org"]
+    assert call_kwargs["repositories"] is None
+
+
+def test_submit_parse_args_with_top_subcommand():
+    """Test that parse_args accepts submit with 'top' subcommand."""
+    parsed, _ = parse_args([
+        "submit",
+        "--token", "fake",
+        "--controller-repo", "owner/controller",
+        "-l", "python",
+        "--output-dir", "/tmp/out",
+        "./query.ql",
+        "top",
+        "--limit", "100",
+    ])
+    assert parsed.command == "submit"
+    assert parsed.submit_command == "top"
+    assert parsed.limit == 100
+
+
+def test_submit_parse_args_with_org_subcommand():
+    """Test that parse_args accepts submit with 'org' subcommand."""
+    parsed, _ = parse_args([
+        "submit",
+        "--token", "fake",
+        "--controller-repo", "owner/controller",
+        "-l", "python",
+        "--output-dir", "/tmp/out",
+        "./query.ql",
+        "org",
+        "--owner", "django",
+    ])
+    assert parsed.command == "submit"
+    assert parsed.submit_command == "org"
+    assert parsed.target_owner == "django"
+
+
+def test_submit_parse_args_with_query_subcommand():
+    """Test that parse_args accepts submit with 'query' subcommand."""
+    parsed, _ = parse_args([
+        "submit",
+        "--token", "fake",
+        "--controller-repo", "owner/controller",
+        "-l", "python",
+        "--output-dir", "/tmp/out",
+        "./query.ql",
+        "query",
+        "--query", "language:python stars:>500",
+    ])
+    assert parsed.command == "submit"
+    assert parsed.submit_command == "query"
+    assert parsed.search_query == "language:python stars:>500"
+
+
+def test_submit_parse_args_with_from_file_subcommand(tmp_path):
+    """Test that parse_args accepts submit with 'from-file' subcommand."""
+    repos_file = tmp_path / "repos.json"
+    repos_file.write_text('{"repositories": ["owner/repo1"]}')
+
+    parsed, _ = parse_args([
+        "submit",
+        "--token", "fake",
+        "--controller-repo", "owner/controller",
+        "-l", "python",
+        "--output-dir", "/tmp/out",
+        "./query.ql",
+        "from-file",
+        str(repos_file),
+    ])
+    assert parsed.command == "submit"
+    assert parsed.submit_command == "from-file"
+    assert parsed.json_file is not None
+
+
+def test_submit_parse_args_subcommand_does_not_require_direct_flags():
+    """Test that a subcommand satisfies the target requirement without --repo/--owner/--list."""
+    # Should NOT raise SystemExit
+    parsed, _ = parse_args([
+        "submit",
+        "--token", "fake",
+        "--controller-repo", "owner/controller",
+        "-l", "python",
+        "--output-dir", "/tmp/out",
+        "./query.ql",
+        "top",
+        "--limit", "10",
+    ])
+    assert parsed.command == "submit"
+    assert parsed.submit_command == "top"
+
+
+def test_submit_parse_args_still_requires_target_without_subcommand():
+    """Test that parse_args still errors when no target and no subcommand specified."""
+    with pytest.raises(SystemExit):
+        parse_args([
+            "submit",
+            "--token", "fake",
+            "--controller-repo", "owner/controller",
+            "-l", "python",
+            "--output-dir", "/tmp/out",
+            "./query.ql",
+        ])
