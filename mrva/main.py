@@ -365,7 +365,12 @@ def parse_args(args):
     submit_parser.add_argument(
         "--list",
         action="append",
-        help="Target repository list name, can be specified multiple times"
+        help=(
+            "Target repository list name, can be specified multiple times. "
+            "Use 'top_10', 'top_100', or 'top_1000' for the GitHub-defined "
+            "lists of top public repositories for the language being analyzed "
+            "(same lists as the VSCode CodeQL extension)."
+        )
     )
     submit_parser.add_argument(
         "--poll-interval",

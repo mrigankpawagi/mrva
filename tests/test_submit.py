@@ -871,3 +871,111 @@ async def test_submit_resolves_repos_concurrently(tmp_path):
         {"id": 102, "nwo": "owner/target2"},
         {"id": 103, "nwo": "owner/target3"},
     ]
+
+
+
+async def test_submit_main_uses_top_100_list(tmp_path):
+    """Test that --list top_100 is forwarded as repository_lists to the API.
+
+    This verifies the GitHub-defined system lists ('top_10', 'top_100',
+    'top_1000') work end-to-end - they're sent verbatim in the
+    repository_lists field and resolved server-side.
+    """
+    output_dir = tmp_path / "results"
+    pack_content = b"fake-pack-content"
+
+    args = types.SimpleNamespace(
+        token="fake_token",
+        base_url="https://api.github.com",
+        timeout=30,
+        controller_repo="owner/controller",
+        language="python",
+        query="/path/to/query",
+        repo=None,
+        list=["top_100"],
+        owner=None,
+        poll_interval=0,
+        max_wait=3600,
+        output_dir=output_dir,
+    )
+
+    with unittest.mock.patch("subprocess.run") as mock_run, \
+         unittest.mock.patch("tempfile.TemporaryDirectory") as mock_tmpdir, \
+         unittest.mock.patch("asyncio.sleep", new_callable=unittest.mock.AsyncMock), \
+         unittest.mock.patch.object(gh.Client, "__aenter__", return_value=unittest.mock.AsyncMock(spec=gh.Client)), \
+         unittest.mock.patch.object(gh.Client, "__aexit__", return_value=False), \
+         unittest.mock.patch("mrva.commands.submit._monotonic", side_effect=[0, 1]):
+
+        mock_tmpdir_path = tmp_path / "tmpdir"
+        mock_tmpdir_path.mkdir()
+        pack_path = mock_tmpdir_path / "pack.tgz"
+
+        mock_tmpdir.return_value.__enter__ = unittest.mock.Mock(
+            return_value=str(mock_tmpdir_path)
+        )
+        mock_tmpdir.return_value.__exit__ = unittest.mock.Mock(return_value=False)
+
+        def create_pack(*a, **kw):
+            pack_path.write_bytes(pack_content)
+            return unittest.mock.Mock(returncode=0)
+
+        mock_run.side_effect = create_pack
+
+        mock_client = gh.Client.__aenter__.return_value
+        mock_client.client = unittest.mock.AsyncMock()
+
+        # Only the controller repo is resolved client-side; target repos are
+        # resolved server-side from the list name.
+        mock_client.get_repo_id = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 12345,
+                    "full_name": "owner/controller",
+                    "default_branch": "main",
+                },
+            )
+        )
+
+        mock_client.submit_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                201, json={"id": 42, "status": "in_progress"}
+            )
+        )
+
+        mock_client.get_variant_analysis = unittest.mock.AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "id": 42,
+                    "status": "succeeded",
+                    "scanned_repositories": [],
+                },
+            )
+        )
+
+        result = await submit.main(args, [])
+
+    assert result == 0
+    # Only controller repo should have been resolved client-side
+    assert mock_client.get_repo_id.call_count == 1
+    # The list name should be forwarded verbatim as repository_lists
+    call_kwargs = mock_client.submit_variant_analysis.call_args[1]
+    assert call_kwargs["repository_lists"] == ["top_100"]
+    assert call_kwargs["repositories"] is None
+
+
+def test_submit_parse_args_accepts_top_list():
+    """Test that parse_args accepts --list top_100 as a valid target."""
+    args, _ = parse_args([
+        "submit",
+        "--token", "fake",
+        "--controller-repo", "owner/controller",
+        "-l", "python",
+        "--list", "top_100",
+        "--output-dir", "/tmp/out",
+        "./query",
+    ])
+    assert args.list == ["top_100"]
+    assert args.repo is None
+    assert args.owner is None
