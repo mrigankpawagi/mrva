@@ -59,6 +59,8 @@ def build_query_pack(query_path, language, tmp_dir):
     query_path = pathlib.Path(query_path)
     tmp_dir = pathlib.Path(tmp_dir)
     bundle_path = tmp_dir / "bundle.tgz"
+    compiled_pack_dir = tmp_dir / "compiled-pack"
+    compiled_pack_dir.mkdir(exist_ok=True)
 
     if query_path.is_dir():
         # Existing pack directory — bundle directly.
@@ -70,6 +72,8 @@ def build_query_pack(query_path, language, tmp_dir):
                 "pack",
                 "bundle",
                 "--mrva",
+                "--pack-path",
+                str(compiled_pack_dir),
                 "-o",
                 str(bundle_path),
                 str(pack_dir),
@@ -95,6 +99,8 @@ def build_query_pack(query_path, language, tmp_dir):
                 "pack",
                 "bundle",
                 "--mrva",
+                "--pack-path",
+                str(compiled_pack_dir),
                 *query_args,
                 "-o",
                 str(bundle_path),
