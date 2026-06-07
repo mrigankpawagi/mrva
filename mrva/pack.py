@@ -65,7 +65,6 @@ def build_query_pack(query_path, language, tmp_dir):
     if query_path.is_dir():
         # Existing pack directory — bundle directly.
         pack_dir = query_path
-        query_args = []
         _run(
             [
                 "codeql",
@@ -77,7 +76,6 @@ def build_query_pack(query_path, language, tmp_dir):
                 "-o",
                 str(bundle_path),
                 str(pack_dir),
-                *query_args,
             ]
         )
     else:

@@ -28,7 +28,7 @@ def _build_databases(args, language=None):
     """Map run subcommand args to the API databases payload dict."""
     cmd = args.run_command
     if cmd == "top":
-        return {"repository_lists": [f"top-{args.limit}-{language}"]}
+        return {"repository_lists": [f"top_{args.limit}"]}
     elif cmd == "org":
         return {"repository_owners": [args.owner]}
     elif cmd == "repo":
@@ -52,14 +52,14 @@ async def _resolve_repositories(client, args):
 
 
 async def _download_repo_result(
-    client, controller_repo_id, va_id, repo, language, mrva_dir
+    client, controller_repo, va_id, repo, language, mrva_dir
 ):
     """Fetch artifact URL for one repo, download zip, extract results.sarif."""
-    repo_id = repo["repository"]["id"]
     full_name = repo["repository"]["full_name"]
+    repo_owner, repo_name = full_name.split("/", 1)
 
     task_resp = await client.get_variant_analysis_repo_task(
-        controller_repo_id, va_id, repo_id
+        controller_repo, va_id, repo_owner, repo_name
     )
     if task_resp.status_code != httpx.codes.OK:
         logger.warning(
@@ -114,7 +114,7 @@ async def main(args, argv):
         if args.resume:
             state = types.CloudRunState.from_mrva_dir(mrva_dir)
             va_id = state.variant_analysis_id
-            controller_repo_id = state.controller_repo_id
+            controller_repo = state.controller_repo
             language = state.language
             logger.info(
                 "Resuming variant analysis %d on %s", va_id, state.controller_repo
@@ -126,18 +126,14 @@ async def main(args, argv):
             if args.run_command in ("query", "from-file"):
                 args.resolved_repositories = await _resolve_repositories(client, args)
 
-            # Resolve controller repo ID
-            owner, repo_name = args.controller_repo.split("/", 1)
-            repo_resp = await client.get_repo(owner, repo_name)
-            if repo_resp.status_code != httpx.codes.OK:
-                logger.error("Controller repo %s not found", args.controller_repo)
-                return 1
-            controller_repo_id = repo_resp.json()["id"]
+            controller_repo = args.controller_repo
 
             # Build query pack
             with tempfile.TemporaryDirectory() as tmp_dir:
                 logger.info("Building query pack from %s", args.query)
                 base64_pack = pack.build_query_pack(args.query, language, tmp_dir)
+
+            logger.info("Query pack built, base64 size: %d bytes", len(base64_pack))
 
             databases = _build_databases(args, language)
             payload = {
@@ -147,9 +143,7 @@ async def main(args, argv):
                 **databases,
             }
 
-            submit_resp = await client.submit_variant_analysis(
-                controller_repo_id, payload
-            )
+            submit_resp = await client.submit_variant_analysis(controller_repo, payload)
             if submit_resp.status_code not in (httpx.codes.CREATED, httpx.codes.OK):
                 logger.error(
                     "Submission failed: %s %s",
@@ -163,8 +157,7 @@ async def main(args, argv):
 
             state = types.CloudRunState(
                 variant_analysis_id=va_id,
-                controller_repo=args.controller_repo,
-                controller_repo_id=controller_repo_id,
+                controller_repo=controller_repo,
                 language=language,
                 status="submitted",
             )
@@ -178,7 +171,7 @@ async def main(args, argv):
         while True:
             await asyncio.sleep(POLL_INTERVAL)
 
-            poll_resp = await client.get_variant_analysis(controller_repo_id, va_id)
+            poll_resp = await client.get_variant_analysis(controller_repo, va_id)
             if poll_resp.status_code != httpx.codes.OK:
                 logger.warning("Poll returned %s, retrying...", poll_resp.status_code)
                 continue
@@ -215,7 +208,7 @@ async def main(args, argv):
             # Download newly succeeded repos
             download_tasks = [
                 _download_repo_result(
-                    client, controller_repo_id, va_id, r, language, mrva_dir
+                    client, controller_repo, va_id, r, language, mrva_dir
                 )
                 for r in scanned
                 if r["analysis_status"] == "succeeded"

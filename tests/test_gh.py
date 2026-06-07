@@ -62,12 +62,12 @@ async def test_submit_variant_analysis():
             "query_pack": "base64data",
             "repository_lists": ["top_100"],
         }
-        response = await client.submit_variant_analysis(123, payload)
+        response = await client.submit_variant_analysis("owner/ctrl", payload)
 
     assert response.status_code == 201
     assert response.json()["id"] == 42
     client.client.post.assert_called_once_with(
-        "/repositories/123/code-scanning/codeql/variant-analyses",
+        "/repos/owner/ctrl/code-scanning/codeql/variant-analyses",
         json=payload,
     )
 
@@ -79,12 +79,12 @@ async def test_get_variant_analysis():
         token="fake_token", base_url="https://api.github.com", timeout=None
     ) as client:
         client.client.get = unittest.mock.AsyncMock(return_value=success_response)
-        response = await client.get_variant_analysis(123, 42)
+        response = await client.get_variant_analysis("owner/ctrl", 42)
 
     assert response.status_code == 200
     assert response.json()["status"] == "succeeded"
     client.client.get.assert_called_once_with(
-        "/repositories/123/code-scanning/codeql/variant-analyses/42",
+        "/repos/owner/ctrl/code-scanning/codeql/variant-analyses/42",
     )
 
 
@@ -102,12 +102,14 @@ async def test_get_variant_analysis_repo_task():
         token="fake_token", base_url="https://api.github.com", timeout=None
     ) as client:
         client.client.get = unittest.mock.AsyncMock(return_value=success_response)
-        response = await client.get_variant_analysis_repo_task(123, 42, 99)
+        response = await client.get_variant_analysis_repo_task(
+            "owner/ctrl", 42, "owner", "repo"
+        )
 
     assert response.status_code == 200
     assert response.json()["analysis_status"] == "succeeded"
     client.client.get.assert_called_once_with(
-        "/repositories/123/code-scanning/codeql/variant-analyses/42/repositories/99",
+        "/repos/owner/ctrl/code-scanning/codeql/variant-analyses/42/repos/owner/repo",
     )
 
 

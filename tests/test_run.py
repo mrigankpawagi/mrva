@@ -40,18 +40,11 @@ def _mock_args(
     return args
 
 
-def _make_client_mock(
-    va_id=42, ctrl_repo_id=123, repo_id=99, full_name="octocat/hello"
-):
+def _make_client_mock(va_id=42, repo_id=99, full_name="octocat/hello"):
     client = unittest.mock.AsyncMock()
 
     client.__aenter__ = unittest.mock.AsyncMock(return_value=client)
     client.__aexit__ = unittest.mock.AsyncMock(return_value=False)
-
-    # get_repo (controller repo lookup)
-    client.get_repo.return_value = httpx.Response(
-        200, json={"id": ctrl_repo_id, "full_name": "owner/ctrl"}
-    )
 
     # submit_variant_analysis
     client.submit_variant_analysis.return_value = httpx.Response(
@@ -131,7 +124,6 @@ async def test_run_resume(tmp_path):
     state = types.CloudRunState(
         variant_analysis_id=42,
         controller_repo="owner/ctrl",
-        controller_repo_id=123,
         language="python",
         status="submitted",
     )

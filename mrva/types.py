@@ -65,7 +65,6 @@ class MRVAConfig:
 class CloudRunState:
     variant_analysis_id: int
     controller_repo: str
-    controller_repo_id: int
     language: str
     status: str  # "submitted" | "in_progress" | "succeeded" | "failed" | "cancelled"
 
