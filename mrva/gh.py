@@ -161,26 +161,26 @@ class Client:
 
         yield [resp.json() for resp in responses]
 
-    async def submit_variant_analysis(self, controller_repo_id, payload):
+    async def submit_variant_analysis(self, controller_repo, payload):
         # https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28#create-a-codeql-variant-analysis
         return await retry(
             self.client.post,
-            f"/repositories/{controller_repo_id}/code-scanning/codeql/variant-analyses",
+            f"/repos/{controller_repo}/code-scanning/codeql/variant-analyses",
             json=payload,
         )
 
-    async def get_variant_analysis(self, controller_repo_id, variant_analysis_id):
+    async def get_variant_analysis(self, controller_repo, variant_analysis_id):
         # https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28#get-the-summary-of-a-codeql-variant-analysis
         return await retry(
             self.client.get,
-            f"/repositories/{controller_repo_id}/code-scanning/codeql/variant-analyses/{variant_analysis_id}",
+            f"/repos/{controller_repo}/code-scanning/codeql/variant-analyses/{variant_analysis_id}",
         )
 
     async def get_variant_analysis_repo_task(
-        self, controller_repo_id, variant_analysis_id, repo_id
+        self, controller_repo, variant_analysis_id, repo_owner, repo_name
     ):
         # https://docs.github.com/en/rest/code-scanning/code-scanning?apiVersion=2022-11-28#get-the-analysis-status-of-a-repository-in-a-codeql-variant-analysis
         return await retry(
             self.client.get,
-            f"/repositories/{controller_repo_id}/code-scanning/codeql/variant-analyses/{variant_analysis_id}/repositories/{repo_id}",
+            f"/repos/{controller_repo}/code-scanning/codeql/variant-analyses/{variant_analysis_id}/repos/{repo_owner}/{repo_name}",
         )
